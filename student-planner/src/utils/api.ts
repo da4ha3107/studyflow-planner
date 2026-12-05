@@ -1,9 +1,5 @@
-const getApiBaseUrl = () => {
-  const host = window.location.hostname;
-  return `http://${host}:4000/api`;
-};
-
-export const API_URL = getApiBaseUrl();
+export const API_URL =
+  import.meta.env.VITE_API_URL || 'https://onrender.com';
 
 export function getAuthHeaders() {
   const token = localStorage.getItem('studyflow_token');
