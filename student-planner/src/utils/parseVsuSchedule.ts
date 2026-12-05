@@ -3,6 +3,8 @@ import type { DayOfWeek, ScheduleItem, Subject } from '../types';
 
 export interface ParsedVsuResult {
   groups: string[];
+  weekKey: string; 
+  weekLabel: string;
   getScheduleForGroup: (groupCode: string, subjects: Subject[]) => ScheduleItem[];
 }
 
@@ -28,6 +30,21 @@ export async function parseVsuFile(file: File): Promise<ParsedVsuResult> {
     header: 1,
     defval: ''
   });
+let weekKey = new Date().toISOString().slice(0, 10);
+let weekLabel = 'Текущая неделя';
+let weekStartDate: Date | null = null;
+
+for (let r = 0; r < Math.min(15, rows.length); r++) {
+  const rowText = rows[r].join(' ');
+  const dateRangeMatch = rowText.match(/(\d{2})\.(\d{2})\.(\d{4})\s*-\s*(\d{2})\.(\d{2})\.(\d{4})/);
+  if (dateRangeMatch) {
+    const [, d1, m1, y1, d2, m2] = dateRangeMatch;
+    weekKey = `${y1}-${m1}-${d1}`;
+    weekLabel = `${d1}.${m1} – ${d2}.${m2}`;
+    weekStartDate = new Date(Number(y1), Number(m1) - 1, Number(d1));
+    break;
+  }
+}
 
   // 1. Ищем строку с шифрами подгрупп (содержит паттерны вида 24ПИ1д_1 или 23ИСиТ1д)
   // 1. Ищем строку с шифрами подгрупп (содержит паттерны вида 24ПИ1д_1, 24ПИ1д_2)
@@ -58,6 +75,8 @@ export async function parseVsuFile(file: File): Promise<ParsedVsuResult> {
 
 
   return {
+    weekKey,
+    weekLabel,
     groups: groupColumns.map(g => g.code),
     getScheduleForGroup: (groupCode: string, subjects: Subject[]) => {
       const target = groupColumns.find(g => g.code === groupCode);
@@ -110,15 +129,29 @@ export async function parseVsuFile(file: File): Promise<ParsedVsuResult> {
 
         const roomAndTeacher = [room, teacher].filter(Boolean).join(' · ');
 
-        result.push({
+                const dayOffsets: Record<DayOfWeek, number> = {
+          'Пн': 0, 'Вт': 1, 'Ср': 2, 'Чт': 3, 'Пт': 4, 'Сб': 5, 'Вс': 6
+        };
+
+        let exactDateStr: string | undefined = undefined;
+        if (weekStartDate) {
+          const d = new Date(weekStartDate);
+          d.setDate(d.getDate() + dayOffsets[currentDay]);
+          exactDateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
+          result.push({
           id: `vsu-${currentDay}-${lessonNum}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           day: currentDay,
           time: startTime,
           title,
           room: roomAndTeacher || 'Ауд. не указана',
           subjectId: matchedSubject?.id,
-          isOneTime: false
+          isOneTime: false,
+          date: exactDateStr,
+          weekKey
         });
+
       }
 
       return result;

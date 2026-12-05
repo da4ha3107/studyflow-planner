@@ -21,13 +21,6 @@ model User {
 }
 
 
-model VsuGroupSchedule {
-  id        String   @id @default(uuid())
-  groupCode String   @unique
-  lessons   Json
-  updatedAt DateTime @updatedAt
-}
-
 model Subject {
   id               String         @id @default(uuid())
   userId           String
@@ -38,9 +31,24 @@ model Subject {
   completedLessons Int            @default(0)
   totalLabs        Int            @default(0)
   completedLabs    Int            @default(0)
+  baseLessons      Int?
+  baseUpdatedAt    String?
   scheduleItems    ScheduleItem[]
   tasks            Task[]
 }
+
+model VsuGroupSchedule {
+  id        String   @id @default(uuid())
+  facultyId String   @default("fmiit")
+  weekKey   String   @default("current")
+  weekLabel String   @default("Текущая неделя")
+  groupCode String
+  lessons   Json
+  updatedAt DateTime @updatedAt
+
+  @@unique([facultyId, weekKey, groupCode])
+}
+
 
 model ScheduleItem {
   id        String   @id @default(uuid())

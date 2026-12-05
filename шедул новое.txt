@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react';
 import {
   FileSpreadsheet, Plus, Trash2, Clock,
-  MapPin, BookOpen
+  MapPin, BookOpen, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import type { Subject, ScheduleItem, DayOfWeek, UserProfile } from '../types';
 import { API_URL, getAuthHeaders } from '../utils/api';
-import { parseVsuFile } from '../utils/parseVsuSchedule';
+
 
 interface Props {
   subjects: Subject[];
@@ -16,34 +16,66 @@ interface Props {
   setUser: React.Dispatch<React.SetStateAction<UserProfile | null>>;
 }
 
+interface WeekData {
+  label: string;
+  groups: Record<string, ScheduleItem[]>;
+}
+
 const DAYS: DayOfWeek[] = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
 export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, setUser }: Props) {
   const [selectedDay, setSelectedDay] = useState<DayOfWeek>('Пн');
   const [entryType, setEntryType] = useState<'subject' | 'onetime'>('subject');
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>(subjects?.id || '');
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>(subjects[0]?.id || '');
   const [customTitle, setCustomTitle] = useState('');
   const [time, setTime] = useState('08:00');
   const [room, setRoom] = useState('');
   const [importStatus, setImportStatus] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
 
-  const [vsuDatabase, setVsuDatabase] = useState<Record<string, ScheduleItem[]>>({});
+  const [weeksDb, setWeeksDb] = useState<Record<string, WeekData>>({});
+  const [selectedWeekKey, setSelectedWeekKey] = useState<string>('');
   const [selectedGroup, setSelectedGroup] = useState<string>(user.group || '');
 
   useEffect(() => {
     fetch(`${API_URL}/vsu-groups`)
       .then(res => (res.ok ? res.json() : {}))
-      .then(data => setVsuDatabase(data))
-      .catch(() => console.error('Не удалось загрузить группы с сервера'));
+      .then((data: Record<string, WeekData>) => {
+        setWeeksDb(data);
+        const keys = Object.keys(data).sort();
+        if (keys.length > 0) {
+          setSelectedWeekKey(keys[keys.length - 1]);
+        }
+      })
+      .catch(() => console.error('Не удалось загрузить расписание с сервера'));
   }, []);
 
-  const availableGroups = Object.keys(vsuDatabase);
+    // Реагируем на смену группы/подгруппы в настройках профиля (Header)
+  useEffect(() => {
+    if (!selectedWeekKey || !weeksDb[selectedWeekKey]) return;
+    if (user.group !== selectedGroup) {
+      applyScheduleFromWeek(user.group || '', selectedWeekKey, weeksDb);
+    }
+  }, [user.group, selectedWeekKey]);
+
+
+  const weekKeys = Object.keys(weeksDb).sort();
+  const currentWeekIndex = weekKeys.indexOf(selectedWeekKey);
+  const currentWeekData = selectedWeekKey ? weeksDb[selectedWeekKey] : undefined;
+  const vsuDatabase = currentWeekData?.groups || {};
+
+  const allGroupKeys = Object.keys(vsuDatabase);
+  const getBaseGroupName = (fullCode: string) => fullCode.replace(/[_-]\d+$/, '').trim();
+  const baseGroups = Array.from(new Set(allGroupKeys.map(getBaseGroupName)));
+
+  const activeBaseGroup = selectedGroup ? getBaseGroupName(selectedGroup) : '';
+  const subgroupsForActive = activeBaseGroup
+    ? allGroupKeys.filter(k => getBaseGroupName(k) === activeBaseGroup).sort()
+    : [];
 
   const dayItems = schedule
     .filter(item => item.day === selectedDay)
     .sort((a, b) => a.time.localeCompare(b.time));
-
   const getLessonTimeInfo = (startTime: string, day: DayOfWeek) => {
     const [h, m] = startTime.split(':').map(Number);
     const startTotal = h * 60 + m;
@@ -64,11 +96,12 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
 
     return { range: `${startTime} – ${endH}:${endM}`, status };
   };
+
   const handleAddItem = (e: React.FormEvent) => {
     e.preventDefault();
 
     if (entryType === 'subject') {
-      const sub = subjects.find(s => s.id === selectedSubjectId) || subjects;
+      const sub = subjects.find(s => s.id === selectedSubjectId) || subjects[0];
       if (!sub) return;
 
       const newItem: ScheduleItem = {
@@ -101,51 +134,16 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
     setSchedule(schedule.filter(item => item.id !== id));
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.;
-    if (!file) return;
-
-    try {
-      const parsed = await parseVsuFile(file);
-      if (parsed.groups.length === 0) {
-        setImportStatus('Не удалось найти коды групп в файле.');
-        return;
-      }
-
-      const allGroupsMap: Record<string, ScheduleItem[]> = {};
-      parsed.groups.forEach(groupCode => {
-        allGroupsMap[groupCode] = parsed.getScheduleForGroup(groupCode, subjects);
-      });
-
-      const res = await fetch(`${API_URL}/vsu-groups`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(allGroupsMap)
-      });
-
-      if (!res.ok) {
-        const errData = await res.json();
-        setImportStatus(errData.error || 'Ошибка доступа при загрузке таблицы');
-        return;
-      }
-
-      setVsuDatabase(allGroupsMap);
-      setImportStatus(`Таблица загружена! Доступно групп: ${parsed.groups.length}.`);
-      setTimeout(() => setImportStatus(''), 5000);
-    } catch {
-      setImportStatus('Ошибка при чтении файла. Проверьте формат .xlsx или .csv.');
-    }
-  };
-  const handleSelectStudentGroup = (groupCode: string) => {
+  const applyScheduleFromWeek = (groupCode: string, weekKeyToUse: string, sourceDb = weeksDb) => {
     setSelectedGroup(groupCode);
     setUser({ ...user, group: groupCode });
 
-    if (!groupCode) {
+    if (!groupCode || !weekKeyToUse || !sourceDb[weekKeyToUse]) {
       setSchedule([]);
       return;
     }
 
-    const groupLessons = vsuDatabase[groupCode] || [];
+    const groupLessons = sourceDb[weekKeyToUse].groups[groupCode] || [];
     const detectType = (rawTitle: string): Subject['lessonType'] => {
       const lower = rawTitle.toLowerCase();
       if (
@@ -190,6 +188,25 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
     setSubjects(updatedSubjects);
     setSchedule(clonedLessons);
   };
+  
+
+  const handleSwitchWeek = (dir: -1 | 1) => {
+    const nextIdx = currentWeekIndex + dir;
+    if (nextIdx < 0 || nextIdx >= weekKeys.length) return;
+    const nextKey = weekKeys[nextIdx];
+    setSelectedWeekKey(nextKey);
+    if (selectedGroup) {
+      applyScheduleFromWeek(selectedGroup, nextKey);
+    }
+  };
+
+  const secondDayItems =
+  user.isMultiSchedule && user.secondGroup && currentWeekData?.groups[user.secondGroup]
+    ? currentWeekData.groups[user.secondGroup]
+        .filter(item => item.day === selectedDay)
+        .sort((a, b) => a.time.localeCompare(b.time))
+    : [];
+
 
   return (
     <div>
@@ -209,43 +226,167 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-          {availableGroups.length > 0 && (
-            <select
-              value={selectedGroup}
-              onChange={e => handleSelectStudentGroup(e.target.value)}
+          {/* Переключатель недель со стрелками */}
+          {weekKeys.length > 0 && (
+            <div
               style={{
-                padding: '8px 12px',
-                borderRadius: '9px',
-                border: '1px solid var(--border)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
                 background: 'var(--surface)',
-                color: 'var(--text)',
-                font: 'inherit',
-                fontSize: '13px',
-                fontWeight: 600
+                border: '1px solid var(--border)',
+                borderRadius: '9px',
+                padding: '3px 6px'
               }}
-              title="Выберите учебную группу"
             >
-              <option value="">Без группы (личный)</option>
-              {availableGroups.map(g => (
-                <option key={g} value={g}>
-                  Группа {g}
-                </option>
-              ))}
-            </select>
+              <button
+                type="button"
+                disabled={currentWeekIndex <= 0}
+                onClick={() => handleSwitchWeek(-1)}
+                style={{
+                  border: 0,
+                  background: 'transparent',
+                  color: currentWeekIndex <= 0 ? 'var(--muted)' : 'var(--text)',
+                  display: 'grid',
+                  placeItems: 'center',
+                  padding: '4px',
+                  opacity: currentWeekIndex <= 0 ? 0.4 : 1
+                }}
+                title="Предыдущая неделя"
+              >
+                <ChevronLeft size={16} />
+              </button>
+
+              <span style={{ fontSize: '12px', fontWeight: 600, padding: '0 4px', whiteSpace: 'nowrap' }}>
+                {currentWeekData?.label}
+              </span>
+
+              <button
+                type="button"
+                disabled={currentWeekIndex >= weekKeys.length - 1}
+                onClick={() => handleSwitchWeek(1)}
+                style={{
+                  border: 0,
+                  background: 'transparent',
+                  color: currentWeekIndex >= weekKeys.length - 1 ? 'var(--muted)' : 'var(--text)',
+                  display: 'grid',
+                  placeItems: 'center',
+                  padding: '4px',
+                  opacity: currentWeekIndex >= weekKeys.length - 1 ? 0.4 : 1
+                }}
+                title="Следующая неделя"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
           )}
 
-          {user.role === 'ADMIN' && (
-            <label className="add-button" style={{ cursor: 'pointer', padding: '8px 12px', fontSize: '12px' }}>
-              <FileSpreadsheet size={15} />
-              <span>Загрузить ВГУ</span>
-              <input
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                onChange={handleFileUpload}
-                style={{ display: 'none' }}
-              />
-            </label>
+          {!user.group && baseGroups.length > 0 && (
+            <>
+              <select
+                value={activeBaseGroup}
+                onChange={e => {
+                  const chosenBase = e.target.value;
+                  if (!chosenBase) {
+                    applyScheduleFromWeek('', selectedWeekKey);
+                    return;
+                  }
+                  const subs = allGroupKeys.filter(k => getBaseGroupName(k) === chosenBase).sort();
+                  applyScheduleFromWeek(subs[0] || chosenBase, selectedWeekKey);
+                }}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: '9px',
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface)',
+                  color: 'var(--text)',
+                  font: 'inherit',
+                  fontSize: '13px',
+                  fontWeight: 600
+                }}
+              >
+                <option value="">Без группы (личный)</option>
+                {baseGroups.map(base => (
+                  <option key={base} value={base}>
+                    Группа {base}
+                  </option>
+                ))}
+              </select>
+
+              {subgroupsForActive.length > 1 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    background: 'var(--soft-bg)',
+                    padding: '3px',
+                    borderRadius: '9px',
+                    border: '1px solid var(--border)'
+                  }}
+                >
+                  {subgroupsForActive.map((subCode, idx) => {
+                    const isSubSelected = selectedGroup === subCode;
+                    const suffixMatch = subCode.match(/[_-](\d+)$/);
+                    const label = suffixMatch ? `${suffixMatch[1]} подгр.` : `${idx + 1} подгр.`;
+                    return (
+                      <button
+                        key={subCode}
+                        type="button"
+                        onClick={() => applyScheduleFromWeek(subCode, selectedWeekKey)}
+                        style={{
+                          border: 0,
+                          padding: '5px 10px',
+                          borderRadius: '7px',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          background: isSubSelected ? 'var(--accent)' : 'transparent',
+                          color: isSubSelected ? '#fff' : 'var(--text)'
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
+
+                    {user.role === 'ADMIN' && (
+            <button
+              type="button"
+              className="add-button"
+              style={{ padding: '8px 12px', fontSize: '12px' }}
+              onClick={async () => {
+                setImportStatus('Синхронизация с сайтом ВГУ...');
+                try {
+                  const res = await fetch(`${API_URL}/vsu-sync-now`, {
+                    method: 'POST',
+                    headers: getAuthHeaders()
+                  });
+                  if (res.ok) {
+                    const fresh = await fetch(`${API_URL}/vsu-groups`).then(r => r.json());
+                    setWeeksDb(fresh);
+                    const keys = Object.keys(fresh).sort();
+                    if (keys.length > 0) {
+                      const latest = keys[keys.length - 1];
+                      setSelectedWeekKey(latest);
+                      if (user.group) applyScheduleFromWeek(user.group, latest, fresh);
+                    }
+                    setImportStatus('Расписание обновлено с сайта ВГУ!');
+                  } else {
+                    setImportStatus('Не удалось скачать расписание с ВГУ');
+                  }
+                } catch {
+                  setImportStatus('Ошибка соединения с сервером');
+                }
+                setTimeout(() => setImportStatus(''), 4000);
+              }}
+            >
+              <FileSpreadsheet size={15} />
+              <span>Подгрузить с ВГУ</span>
+            </button>
+          )}
+
         </div>
       </section>
       {importStatus && (
@@ -304,6 +445,17 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
           );
         })}
       </div>
+
+ <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns:
+            user.isMultiSchedule && user.secondGroup
+              ? 'repeat(auto-fit, minmax(300px, 1fr))'
+              : '1fr',
+          gap: '16px',
+          alignItems: 'start'
+        }}
 
       <section className="panel" style={{ padding: '18px' }}>
         <div className="panel-heading" style={{ marginBottom: '14px' }}>
@@ -519,6 +671,75 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
           </div>
         )}
       </section>
-    </div>
+              {user.isMultiSchedule && user.secondGroup && (
+          <section className="panel" style={{ padding: '18px' }}>
+            <div className="panel-heading" style={{ marginBottom: '14px' }}>
+              <div>
+                <h2 style={{ fontSize: '18px' }}>Группа {user.secondGroup}</h2>
+                <p style={{ fontSize: '12px' }}>
+                  {secondDayItems.length > 0
+                    ? `Занятий на ${selectedDay}: ${secondDayItems.length}`
+                    : `На ${selectedDay} занятий нет`}
+                </p>
+              </div>
+            </div>
+
+            {secondDayItems.length === 0 ? (
+              <div style={{ padding: '20px', textAlign: 'center', color: 'var(--muted)', fontSize: '13px' }}>
+                В этот день у группы {user.secondGroup} пар нет.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {secondDayItems.map(item => {
+                  const timeInfo = getLessonTimeInfo(item.time, item.day);
+                  return (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '12px',
+                        padding: '12px 14px',
+                        borderRadius: '11px',
+                        background: 'var(--soft-bg)',
+                        border: '1px solid var(--border)'
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '2px',
+                          fontWeight: 700,
+                          fontSize: '13px',
+                          color: 'var(--accent-dark)',
+                          minWidth: '88px'
+                        }}
+                      >
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <Clock size={13} /> {item.time}
+                        </span>
+                        <small style={{ color: 'var(--muted)', fontWeight: 400, fontSize: '11px' }}>
+                          {timeInfo.range}
+                        </small>
+                      </div>
+
+                      <div style={{ flex: 1 }}>
+                        <strong style={{ fontSize: '14px', display: 'block' }}>{item.title}</strong>
+                        {item.room && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '4px', fontSize: '12px', color: 'var(--muted)' }}>
+                            <MapPin size={12} /> {item.room}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+
   );
 }

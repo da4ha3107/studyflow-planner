@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import './App.css';
-import type { Subject, UserProfile, Task, ScheduleItem, DayOfWeek } from './types';
+import type { Subject, UserProfile, Task, ScheduleItem } from './types';
 import { Sidebar, type ActiveTab } from './components/Sidebar';
 import { Header } from './components/Header';
 import { TaskCard } from './components/TaskCard';
@@ -9,6 +9,7 @@ import { Dashboard } from './pages/Dashboard';
 import { Subjects } from './pages/Subjects';
 import { Schedule } from './pages/Schedule';
 import { API_URL, getAuthHeaders } from './utils/api';
+
 
 function App() {
   const [palette, setPalette] = useState(() => localStorage.getItem('palette') || 'lavender');
@@ -83,52 +84,100 @@ function App() {
   }, [subjects, schedule, tasks, user?.group]);
 
   // 3. Автоматический учёт пройденных пар по таймеру
+     // 3. Динамический пересчёт пройденных пар по всему архиву недель из БД
   useEffect(() => {
-    const checkCompletedLessons = () => {
-      const now = new Date();
-      const daysMap: DayOfWeek[] = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-      const currentDayName = daysMap[now.getDay()];
-      const todayKey = now.toISOString().slice(0, 10);
-      const currentMinutes = now.getHours() * 60 + now.getMinutes();
+    if (!user?.group || subjects.length === 0) return;
 
-      const countedRaw = localStorage.getItem('studyflow_counted_lessons');
-      const countedIds: string[] = countedRaw ? JSON.parse(countedRaw) : [];
-      const updatedCounted = [...countedIds];
-      const subjectsToIncrement: string[] = [];
+    const recalculateFromArchive = async () => {
+      try {
+        const faculty = user.faculty || 'fmiit';
+        const res = await fetch(`${API_URL}/vsu-groups?faculty=${faculty}`);
+        if (!res.ok) return;
 
-      schedule.forEach(item => {
-        if (item.day !== currentDayName || !item.subjectId || item.isOneTime) return;
-        const [hours, mins] = item.time.split(':').map(Number);
-        if (isNaN(hours) || isNaN(mins)) return;
+        const weeksData: Record<string, { label: string; groups: Record<string, ScheduleItem[]> }> = await res.json();
+        const now = new Date();
 
-        const endMinutes = hours * 60 + mins + 85;
-        const uniqueOccurrenceKey = `${todayKey}_${item.id}`;
+        const detectType = (rawTitle: string): Subject['lessonType'] => {
+          const lower = rawTitle.toLowerCase();
+          if (
+            lower.includes('физическая культура') ||
+            lower.includes('физкультура') ||
+            lower.includes('кураторский') ||
+            lower.includes('конференция')
+          ) {
+            return 'Другое';
+          }
+          if (/\(лек/i.test(rawTitle)) return 'Лекция';
+          if (/\(лаб/i.test(rawTitle)) return 'Лабораторная';
+          if (/\(пз|\(сем/i.test(rawTitle)) return 'Практика / Семинар';
+          return 'Другое';
+        };
 
-        if (currentMinutes >= endMinutes && !updatedCounted.includes(uniqueOccurrenceKey)) {
-          subjectsToIncrement.push(item.subjectId);
-          updatedCounted.push(uniqueOccurrenceKey);
-        }
-      });
+        const allGroupLessons: ScheduleItem[] = [];
+        Object.values(weeksData).forEach(week => {
+          const lessons = week.groups?.[user.group] || [];
+          allGroupLessons.push(...lessons);
+        });
 
-      if (subjectsToIncrement.length > 0) {
-        localStorage.setItem('studyflow_counted_lessons', JSON.stringify(updatedCounted));
-        setSubjects(prevSubjects =>
-          prevSubjects.map(sub => {
-            const addCount = subjectsToIncrement.filter(id => id === sub.id).length;
-            if (addCount === 0) return sub;
-            return {
-              ...sub,
-              completedLessons: Math.min(sub.totalLessons, sub.completedLessons + addCount)
-            };
-          })
-        );
+        setSubjects(prevSubjects => {
+          let hasChanges = false;
+                   const nextSubjects = prevSubjects.map(sub => {
+            if (sub.totalLessons === 0 && sub.baseLessons === null) return sub;
+            
+            const baseCount = sub.baseLessons ?? sub.completedLessons;
+            const baseTime = sub.baseUpdatedAt ? new Date(sub.baseUpdatedAt).getTime() : 0;
+    
+
+            let passedAfterBase = 0;
+            allGroupLessons.forEach(lesson => {
+              if (!lesson.date || lesson.isOneTime) return;
+
+              const lessonType = detectType(lesson.title);
+              const cleanName = lesson.title.replace(/\s*\((Лек|Лаб|ПЗ|Лек \(off\))\)\s*$/i, '').trim();
+
+              if (
+                cleanName.toLowerCase() !== sub.name.toLowerCase() ||
+                lessonType !== (sub.lessonType || 'Другое')
+              ) {
+                return;
+              }
+
+              const [y, m, d] = lesson.date.split('-').map(Number);
+              const [hh, mm] = lesson.time.split(':').map(Number);
+              if (!y || !m || !d || isNaN(hh) || isNaN(mm)) return;
+
+              const lessonEndMs = new Date(y, m - 1, d, hh, mm + 85).getTime();
+
+              if (lessonEndMs > baseTime && lessonEndMs <= now.getTime()) {
+                passedAfterBase++;
+              }
+            });
+
+            const computedCompleted =
+              sub.totalLessons > 0
+                ? Math.min(sub.totalLessons, baseCount + passedAfterBase)
+                : baseCount + passedAfterBase;
+
+            if (computedCompleted !== sub.completedLessons) {
+              hasChanges = true;
+              return { ...sub, completedLessons: computedCompleted };
+            }
+            return sub;
+          });
+
+          return hasChanges ? nextSubjects : prevSubjects;
+        });
+      } catch {
+        // Игнорируем ошибку сети
       }
     };
 
-    checkCompletedLessons();
-    const timer = setInterval(checkCompletedLessons, 60000);
+    recalculateFromArchive();
+    const timer = setInterval(recalculateFromArchive, 60000);
     return () => clearInterval(timer);
-  }, [schedule]);
+  }, [user?.group, user?.faculty, schedule]);
+
+
 
   const handleLogin = (profile: UserProfile) => {
     setUser(profile);
@@ -170,8 +219,13 @@ function App() {
           setMode={setMode}
           user={user}
           onLogout={handleLogout}
-        />
 
+          onUpdateUser={updated => {
+  setUser(updated);
+  localStorage.setItem('studyflow_user', JSON.stringify(updated));
+}}
+        />
+        
         <div className="content">
           {activeTab === 'dashboard' && (
             <Dashboard

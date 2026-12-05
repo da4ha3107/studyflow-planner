@@ -4,6 +4,9 @@ import dotenv from 'dotenv';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { PrismaClient } from '@prisma/client';
+import cron from 'node-cron';
+import { syncVsuFromWebsite } from './vsuFetcher';
+
 
 dotenv.config();
 
@@ -142,7 +145,10 @@ app.post('/api/sync', authMiddleware, async (req: AuthRequest, res) => {
             totalLessons: Number(s.totalLessons) || 0,
             completedLessons: Number(s.completedLessons) || 0,
             totalLabs: Number(s.totalLabs) || 0,
-            completedLabs: Number(s.completedLabs) || 0
+            completedLabs: Number(s.completedLabs) || 0,
+            baseLessons: s.baseLessons ?? null,
+            baseUpdatedAt: s.baseUpdatedAt ?? null
+
           }))
         });
       }
@@ -193,48 +199,88 @@ app.post('/api/sync', authMiddleware, async (req: AuthRequest, res) => {
 });
 
 // 5. Общая база расписаний ВГУ (читают все студенты)
-app.get('/api/vsu-groups', async (_req, res) => {
+app.get('/api/vsu-groups', async (req, res) => {
   try {
-    const records = await prisma.vsuGroupSchedule.findMany();
-    const map: Record<string, unknown> = {};
-    records.forEach(r => {
-      map[r.groupCode] = r.lessons;
+    const facultyId = String(req.query.faculty || 'fmiit');
+    const records = await prisma.vsuGroupSchedule.findMany({
+      where: { facultyId },
+      orderBy: { weekKey: 'asc' }
     });
-    res.json(map);
+    const weeksMap: Record<string, { label: string; groups: Record<string, unknown> }> = {};
+    records.forEach(r => {
+      if (!weeksMap[r.weekKey]) {
+        weeksMap[r.weekKey] = { label: r.weekLabel, groups: {} };
+      }
+      weeksMap[r.weekKey].groups[r.groupCode] = r.lessons;
+    });
+    res.json(weeksMap);
   } catch {
-    res.status(500).json({ error: 'Ошибка загрузки расписания групп' });
+    res.status(500).json({ error: 'Ошибка загрузки расписания' });
   }
 });
 
-// Загружает новую таблицу только администратор
+
 app.post('/api/vsu-groups', authMiddleware, async (req: AuthRequest, res) => {
   try {
     const currentUser = await prisma.user.findUnique({ where: { id: req.userId! } });
     if (!currentUser || currentUser.role !== 'ADMIN') {
-      res.status(403).json({ error: 'Загружать общее расписание может только администратор' });
+      res.status(403).json({ error: 'Загружать расписание может только администратор' });
       return;
     }
 
-    const groupsMap = req.body as Record<string, any>;
+    const { weekKey, weekLabel, groupsMap } = req.body as {
+      weekKey: string;
+      weekLabel: string;
+      groupsMap: Record<string, any>;
+    };
+
+    // Удаляем старую версию именно этой недели (чтобы можно было заменять файл)
+    await prisma.vsuGroupSchedule.deleteMany({ where: { weekKey } });
+
     const entries = Object.entries(groupsMap);
-
-    await prisma.vsuGroupSchedule.deleteMany();
-
     for (const [groupCode, lessons] of entries) {
-      await prisma.vsuGroupSchedule.upsert({
-        where: { groupCode },
-        update: { lessons },
-        create: { groupCode, lessons }
+      await prisma.vsuGroupSchedule.create({
+        data: { weekKey, weekLabel, groupCode, lessons }
       });
     }
 
     res.json({ ok: true, count: entries.length });
   } catch {
-    res.status(500).json({ error: 'Ошибка сохранения расписания ВГУ' });
+    res.status(500).json({ error: 'Ошибка сохранения расписания' });
   }
 });
+
 
 app.listen(PORT, () => {
   console.log(`Сервер StudyFlow запущен на http://localhost:${PORT}`);
 });
+
+// Ручная синхронизация с сайтом ВГУ (доступна любому пользователю или админу)
+app.post('/api/vsu-sync-now', async (req, res) => {
+  try {
+    const result = await syncVsuFromWebsite(req.body?.faculty || 'fmiit');
+    if (result.updatedWeeks.length === 0) {
+      res.status(404).json({ error: 'Не удалось найти или разобрать файлы расписания на странице ВГУ' });
+      return;
+    }
+    res.json({ ok: true, updatedWeeks: result.updatedWeeks });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Ошибка сервера при скачивании с сайта ВГУ' });
+  }
+});
+
+
+
+// Автопроверка по пятницам каждые 30 минут с 14:00 до 19:00
+cron.schedule('*/30 14-19 * * 5', async () => {
+  console.log('Запуск плановой проверки расписания на сайте ВГУ...');
+  await syncVsuFromWebsite();
+});
+
+// Фоновая проверка в остальные дни каждые 3 часа (на случай внезапных замен)
+cron.schedule('0 */3 * * 1-4,6', async () => {
+  await syncVsuFromWebsite();
+});
+
 
