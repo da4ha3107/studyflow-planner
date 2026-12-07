@@ -174,12 +174,23 @@ function App() {
 
         setSubjects(prevSubjects => {
           let hasChanges = false;
-                   const nextSubjects = prevSubjects.map(sub => {
-            if (sub.totalLessons === 0 && sub.baseLessons === null) return sub;
-            
+                            const nextSubjects = prevSubjects.map(sub => {
+            if (sub.totalLessons === 0 && sub.baseLessons == null) return sub;
+
+            // Если дата точки отсчёта ещё не зафиксирована — фиксируем её текущим моментом,
+            // чтобы программа не прибавляла +1 за уже прошедшие до этого пары!
+            if (!sub.baseUpdatedAt) {
+              hasChanges = true;
+              return {
+                ...sub,
+                baseLessons: sub.completedLessons,
+                baseUpdatedAt: new Date().toISOString()
+              };
+            }
+
             const baseCount = sub.baseLessons ?? sub.completedLessons;
-            const baseTime = sub.baseUpdatedAt ? new Date(sub.baseUpdatedAt).getTime() : 0;
-    
+            const baseTime = new Date(sub.baseUpdatedAt).getTime();
+
 
             let passedAfterBase = 0;
             allGroupLessons.forEach(lesson => {
