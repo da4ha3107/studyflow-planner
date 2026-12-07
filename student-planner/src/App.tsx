@@ -136,8 +136,7 @@ function App() {
   }, [subjects, schedule, tasks, user?.group]);
 
 
-  // 3. Автоматический учёт пройденных пар по таймеру
-     // 3. Динамический пересчёт пройденных пар по всему архиву недель из БД
+       // 3. Динамический пересчёт пройденных пар строго от ручной точки отсчёта
   useEffect(() => {
     if (!user?.group || subjects.length === 0) return;
 
@@ -148,7 +147,7 @@ function App() {
         if (!res.ok) return;
 
         const weeksData: Record<string, { label: string; groups: Record<string, ScheduleItem[]> }> = await res.json();
-        const now = new Date();
+        const nowMs = Date.now();
 
         const detectType = (rawTitle: string): Subject['lessonType'] => {
           const lower = rawTitle.toLowerCase();
@@ -166,20 +165,27 @@ function App() {
           return 'Другое';
         };
 
-        const allGroupLessons: ScheduleItem[] = [];
+        // Собираем уникальные пары группы по ключу (дата + время), чтобы исключить дубли
+        const uniqueLessonsMap = new Map<string, ScheduleItem>();
         Object.values(weeksData).forEach(week => {
           const lessons = week.groups?.[user.group] || [];
-          allGroupLessons.push(...lessons);
+          lessons.forEach(l => {
+            if (l.date && !l.isOneTime) {
+              uniqueLessonsMap.set(`${l.date}_${l.time}`, l);
+            }
+          });
         });
+        const allGroupLessons = Array.from(uniqueLessonsMap.values());
 
         setSubjects(prevSubjects => {
           let hasChanges = false;
-                            const nextSubjects = prevSubjects.map(sub => {
-            if (sub.totalLessons === 0 && sub.baseLessons == null) return sub;
 
-            // Если дата точки отсчёта ещё не зафиксирована — фиксируем её текущим моментом,
-            // чтобы программа не прибавляла +1 за уже прошедшие до этого пары!
-            if (!sub.baseUpdatedAt) {
+          const nextSubjects = prevSubjects.map(sub => {
+            // Если пользователь не задал общее число пар — не трогаем предмет
+            if (sub.totalLessons <= 0 && sub.baseLessons == null) return sub;
+
+            // Если точка отсчёта ещё не зафиксирована — просто запоминаем текущее число как точку старта и выходим!
+            if (!sub.baseUpdatedAt || sub.baseLessons == null) {
               hasChanges = true;
               return {
                 ...sub,
@@ -188,13 +194,12 @@ function App() {
               };
             }
 
-            const baseCount = sub.baseLessons ?? sub.completedLessons;
+            const baseCount = sub.baseLessons;
             const baseTime = new Date(sub.baseUpdatedAt).getTime();
-
 
             let passedAfterBase = 0;
             allGroupLessons.forEach(lesson => {
-              if (!lesson.date || lesson.isOneTime) return;
+              if (!lesson.date) return;
 
               const lessonType = detectType(lesson.title);
               const cleanName = lesson.title.replace(/\s*\((Лек|Лаб|ПЗ|Лек \(off\))\)\s*$/i, '').trim();
@@ -212,7 +217,8 @@ function App() {
 
               const lessonEndMs = new Date(y, m - 1, d, hh, mm + 85).getTime();
 
-              if (lessonEndMs > baseTime && lessonEndMs <= now.getTime()) {
+              // Считаем ТОЛЬКО те пары, которые закончились ПОСЛЕ момента ручного ввода и ДО текущей минуты
+              if (lessonEndMs > baseTime && lessonEndMs <= nowMs) {
                 passedAfterBase++;
               }
             });
@@ -239,7 +245,7 @@ function App() {
     recalculateFromArchive();
     const timer = setInterval(recalculateFromArchive, 60000);
     return () => clearInterval(timer);
-  }, [user?.group, user?.faculty, schedule]);
+  }, [user?.group, user?.faculty]);
 
 
 
