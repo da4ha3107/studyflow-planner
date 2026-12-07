@@ -24,7 +24,6 @@ function App() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
-  const isInitialLoad = useRef(true);
 
   useEffect(() => {
     document.documentElement.dataset.palette = palette;
@@ -33,39 +32,92 @@ function App() {
     localStorage.setItem('mode', mode);
   }, [palette, mode]);
 
-  // 1. Загрузка всех данных пользователя из PostgreSQL при входе
+    const hasLoadedFromServer = useRef(false);
+
+  // 1. Мгновенно подгружаем локальный кэш + ждём пробуждения сервера Render
   useEffect(() => {
     if (!user) return;
     const token = localStorage.getItem('studyflow_token');
     if (!token) return;
 
-    isInitialLoad.current = true;
-    fetch(`${API_URL}/data`, { headers: getAuthHeaders() })
-      .then(res => (res.ok ? res.json() : null))
-      .then(data => {
+    hasLoadedFromServer.current = false;
+
+    // Сразу показываем сохранённую копию из браузера, пока сервер просыпается
+    const cacheKey = `studyflow_cache_${user.email}`;
+    const cachedRaw = localStorage.getItem(cacheKey);
+    if (cachedRaw) {
+      try {
+        const parsed = JSON.parse(cachedRaw);
+        if (parsed.subjects) setSubjects(parsed.subjects);
+        if (parsed.schedule) setSchedule(parsed.schedule);
+        if (parsed.tasks) setTasks(parsed.tasks);
+      } catch {}
+    }
+
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout>;
+
+    const fetchServerData = async () => {
+      try {
+        const res = await fetch(`${API_URL}/data`, { headers: getAuthHeaders() });
+        if (!res.ok) throw new Error('Server sleeping');
+
+        const data = await res.json();
+        if (cancelled) return;
+
         if (data) {
-          setSubjects(data.subjects || []);
-          setSchedule(data.schedule || []);
-          setTasks(data.tasks || []);
+          // Если в облаке пусто, а в локальном кэше есть данные (например, после сброса БД) — не затираем их пустотой!
+          const serverHasData =
+            (data.subjects && data.subjects.length > 0) ||
+            (data.tasks && data.tasks.length > 0) ||
+            (data.schedule && data.schedule.length > 0);
+
+          if (serverHasData || !cachedRaw) {
+            setSubjects(data.subjects || []);
+            setSchedule(data.schedule || []);
+            setTasks(data.tasks || []);
+          }
+
           if (data.user) {
-            setUser(data.user);
-            localStorage.setItem('studyflow_user', JSON.stringify(data.user));
+            const mergedUser = {
+              ...data.user,
+              faculty: data.user.faculty || user.faculty,
+              secondGroup: data.user.secondGroup || user.secondGroup,
+              isMultiSchedule: data.user.isMultiSchedule ?? user.isMultiSchedule
+            };
+            setUser(mergedUser);
+            localStorage.setItem('studyflow_user', JSON.stringify(mergedUser));
           }
         }
-      })
-      .catch(() => console.error('Ошибка связи с сервером'))
-      .finally(() => {
+
+        // Разрешаем сохранение только ПОСЛЕ успешного ответа сервера
         setTimeout(() => {
-          isInitialLoad.current = false;
-        }, 300);
-      });
+          if (!cancelled) hasLoadedFromServer.current = true;
+        }, 400);
+      } catch {
+        // Сервер на Render ещё просыпается — пробуем снова через 5 секунд
+        if (!cancelled) {
+          retryTimer = setTimeout(fetchServerData, 5000);
+        }
+      }
+    };
+
+    fetchServerData();
+    return () => {
+      cancelled = true;
+      clearTimeout(retryTimer);
+    };
   }, [user?.email]);
 
-  // 2. Автоматическое сохранение изменений в PostgreSQL
+  // 2. Сохранение в PostgreSQL и локальный кэш (только после успешной загрузки и при реальных изменениях)
   useEffect(() => {
-    if (!user || isInitialLoad.current) return;
+    if (!user || !hasLoadedFromServer.current) return;
     const token = localStorage.getItem('studyflow_token');
     if (!token) return;
+
+    // Обновляем локальный кэш браузера
+    const cacheKey = `studyflow_cache_${user.email}`;
+    localStorage.setItem(cacheKey, JSON.stringify({ subjects, schedule, tasks }));
 
     const timeout = setTimeout(() => {
       fetch(`${API_URL}/sync`, {
@@ -78,10 +130,11 @@ function App() {
           tasks
         })
       }).catch(() => console.error('Не удалось сохранить данные в БД'));
-    }, 500);
+    }, 600);
 
     return () => clearTimeout(timeout);
   }, [subjects, schedule, tasks, user?.group]);
+
 
   // 3. Автоматический учёт пройденных пар по таймеру
      // 3. Динамический пересчёт пройденных пар по всему архиву недель из БД

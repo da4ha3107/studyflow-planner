@@ -71,7 +71,7 @@ export function Header({
         }
 
         if (keys.length > 0) {
-          const latestWeek = weeksData[keys[keys.length - 1]];
+          const latestWeek = (weeksData as Record<string, { groups?: Record<string, unknown> }>)[keys[keys.length - 1]];
           setAllGroupKeys(Object.keys(latestWeek?.groups || {}).sort());
         } else {
           setAllGroupKeys([]);

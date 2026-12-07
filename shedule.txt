@@ -1048,7 +1048,7 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
 
                                {linkedSubject && (() => {
                               const hasLessonsData =
-                                linkedSubject.totalLessons > 0 || linkedSubject.baseLessons !== undefined;
+                                linkedSubject.totalLessons > 0 || linkedSubject.baseLessons !== null;
 
                               if (!hasLessonsData) {
                                 return (

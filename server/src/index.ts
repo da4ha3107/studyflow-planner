@@ -251,24 +251,19 @@ app.post('/api/vsu-groups', authMiddleware, async (req: AuthRequest, res) => {
 });
 
 
-app.listen(PORT, () => {
+app.listen(PORT, async () => {
   console.log(`Сервер StudyFlow запущен на http://localhost:${PORT}`);
-});
-
-// Ручная синхронизация с сайтом ВГУ (доступна любому пользователю или админу)
-app.post('/api/vsu-sync-now', async (req, res) => {
   try {
-    const result = await syncVsuFromWebsite(req.body?.faculty || 'fmiit');
-    if (result.updatedWeeks.length === 0) {
-      res.status(404).json({ error: 'Не удалось найти или разобрать файлы расписания на странице ВГУ' });
-      return;
+    const existingCount = await prisma.vsuGroupSchedule.count();
+    if (existingCount === 0) {
+      console.log('База расписаний пуста — автоматически загружаем с сайта ВГУ...');
+      await syncVsuFromWebsite('fmiit');
     }
-    res.json({ ok: true, updatedWeeks: result.updatedWeeks });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Ошибка сервера при скачивании с сайта ВГУ' });
+    console.error('Ошибка фоновой загрузки при старте:', err);
   }
 });
+
 
 
 

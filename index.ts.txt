@@ -145,7 +145,10 @@ app.post('/api/sync', authMiddleware, async (req: AuthRequest, res) => {
             totalLessons: Number(s.totalLessons) || 0,
             completedLessons: Number(s.completedLessons) || 0,
             totalLabs: Number(s.totalLabs) || 0,
-            completedLabs: Number(s.completedLabs) || 0
+            completedLabs: Number(s.completedLabs) || 0,
+            baseLessons: s.baseLessons ?? null,
+            baseUpdatedAt: s.baseUpdatedAt ?? null
+
           }))
         });
       }
@@ -196,9 +199,11 @@ app.post('/api/sync', authMiddleware, async (req: AuthRequest, res) => {
 });
 
 // 5. Общая база расписаний ВГУ (читают все студенты)
-app.get('/api/vsu-groups', async (_req, res) => {
+app.get('/api/vsu-groups', async (req, res) => {
   try {
+    const facultyId = String(req.query.faculty || 'fmiit');
     const records = await prisma.vsuGroupSchedule.findMany({
+      where: { facultyId },
       orderBy: { weekKey: 'asc' }
     });
     const weeksMap: Record<string, { label: string; groups: Record<string, unknown> }> = {};
@@ -213,6 +218,7 @@ app.get('/api/vsu-groups', async (_req, res) => {
     res.status(500).json({ error: 'Ошибка загрузки расписания' });
   }
 });
+
 
 app.post('/api/vsu-groups', authMiddleware, async (req: AuthRequest, res) => {
   try {
@@ -252,12 +258,18 @@ app.listen(PORT, () => {
 // Ручная синхронизация с сайтом ВГУ (доступна любому пользователю или админу)
 app.post('/api/vsu-sync-now', async (req, res) => {
   try {
-    const result = await syncVsuFromWebsite(req.body?.faculty);
+    const result = await syncVsuFromWebsite(req.body?.faculty || 'fmiit');
+    if (result.updatedWeeks.length === 0) {
+      res.status(404).json({ error: 'Не удалось найти или разобрать файлы расписания на странице ВГУ' });
+      return;
+    }
     res.json({ ok: true, updatedWeeks: result.updatedWeeks });
-  } catch {
-    res.status(500).json({ error: 'Не удалось обновить расписание с сайта ВГУ' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Ошибка сервера при скачивании с сайта ВГУ' });
   }
 });
+
 
 
 // Автопроверка по пятницам каждые 30 минут с 14:00 до 19:00
