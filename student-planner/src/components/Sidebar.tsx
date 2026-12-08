@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Layers, CalendarDays,
-  CheckSquare, GraduationCap, Sun, Moon, LogOut
+  CheckSquare, GraduationCap, LogOut
 } from 'lucide-react';
 import type { UserProfile } from '../types';
 
@@ -29,10 +29,6 @@ interface Props {
 export function Sidebar({
   activeTab,
   setActiveTab,
-  palette,
-  setPalette,
-  mode,
-  setMode,
   user,
   onLogout
 }: Props) {
@@ -86,33 +82,12 @@ export function Sidebar({
           </div>
         </nav>
 
-        <div className="sidebar-bottom">
-          <div className="menu-label">ОФОРМЛЕНИЕ</div>
-
-          <div className="palette-list">
-            {PALETTES.map(item => (
-              <button
-                key={item.id}
-                className={`palette-button ${palette === item.id ? 'selected' : ''}`}
-                onClick={() => setPalette(item.id)}
-              >
-                <span className="palette-dot" style={{ background: item.color }} />
-                <span>{item.name}</span>
-              </button>
-            ))}
-          </div>
-
-          <button className="mode-button" onClick={() => setMode(mode === 'light' ? 'dark' : 'light')}>
-            {mode === 'light' ? <Moon size={18} /> : <Sun size={18} />}
-            <span>{mode === 'light' ? 'Тёмная тема' : 'Светлая тема'}</span>
-          </button>
-
+            <div className="sidebar-bottom">
           <div className="profile">
             <div className="avatar">{user.name?.[0]?.toUpperCase()}</div>
             <div>
               <strong>{user.name}</strong>
               <small>{user.group ? `Группа ${user.group}` : 'Личный планер'}</small>
-
             </div>
             <button
               onClick={onLogout}
@@ -123,6 +98,7 @@ export function Sidebar({
             </button>
           </div>
         </div>
+
       </aside>
 
       {/* Нижняя панель навигации специально для iPhone */}
