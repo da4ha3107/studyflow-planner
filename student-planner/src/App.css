@@ -84,18 +84,21 @@ button {
   background: var(--bg);
 }
 
-/* Sidebar */
 
 .sidebar {
   width: 250px;
+  height: 100vh;
+  position: sticky;
+  top: 0;
+  overflow-y: auto;
   flex-shrink: 0;
   background: var(--surface);
   border-right: 1px solid var(--border);
   padding: 28px 18px 18px;
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
 }
+
 
 .logo {
   display: flex;

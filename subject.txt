@@ -103,7 +103,16 @@ export function Subjects({ subjects, setSubjects }: Props) {
         if (field === 'completedLabs') {
           updated.completedLabItems = buildInitialChecklist(updated.completedLabs);
         }
+                if (field === 'completedLessons') {
+          updated.baseLessons = updated.completedLessons;
+          updated.baseUpdatedAt = new Date().toISOString();
+        }
+        // Если студент руками поменял число сданных лаб — синхронизируем квадратики
+        if (field === 'completedLabs') {
+          updated.completedLabItems = buildInitialChecklist(updated.completedLabs);
+        }
         return updated;
+
       })
     );
   };
