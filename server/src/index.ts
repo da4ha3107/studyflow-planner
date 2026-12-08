@@ -201,6 +201,7 @@ app.post('/api/sync', authMiddleware, async (req: AuthRequest, res) => {
 // 5. Общая база расписаний ВГУ (читают все студенты)
 app.get('/api/vsu-groups', async (req, res) => {
   try {
+    
     const facultyId = String(req.query.faculty || 'fmiit');
     const records = await prisma.vsuGroupSchedule.findMany({
       where: { facultyId },
@@ -228,19 +229,22 @@ app.post('/api/vsu-groups', authMiddleware, async (req: AuthRequest, res) => {
       return;
     }
 
-    const { weekKey, weekLabel, groupsMap } = req.body as {
+    const { facultyId = 'fmiit', weekKey, weekLabel, groupsMap } = req.body as {
+      facultyId?: string;
       weekKey: string;
       weekLabel: string;
       groupsMap: Record<string, any>;
     };
 
-    // Удаляем старую версию именно этой недели (чтобы можно было заменять файл)
-    await prisma.vsuGroupSchedule.deleteMany({ where: { weekKey } });
+    // Удаляем старую версию только этой недели для конкретного факультета
+    await prisma.vsuGroupSchedule.deleteMany({
+      where: { facultyId, weekKey }
+    });
 
     const entries = Object.entries(groupsMap);
     for (const [groupCode, lessons] of entries) {
       await prisma.vsuGroupSchedule.create({
-        data: { weekKey, weekLabel, groupCode, lessons }
+        data: { facultyId, weekKey, weekLabel, groupCode, lessons }
       });
     }
 
@@ -249,6 +253,7 @@ app.post('/api/vsu-groups', authMiddleware, async (req: AuthRequest, res) => {
     res.status(500).json({ error: 'Ошибка сохранения расписания' });
   }
 });
+
 
 
 app.listen(PORT, async () => {
