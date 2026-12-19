@@ -7,16 +7,9 @@ import { PrismaClient } from '@prisma/client';
 const prisma = new PrismaClient();
 
 export const VSU_FACULTIES = [
-  { id: 'fmiit', name: 'ФМиИТ', url: 'https://www.vsu.by/universitet/fakultety/matematiki-i-it/raspisanie.html' },
-  { id: 'ped', name: 'ПедФак', url: 'https://www.vsu.by/universitet/fakultety/pedagogicheskij-fakultet/raspisanie.html' },
-  { id: 'jur', name: 'ЮрФак', url: 'https://www.vsu.by/universitet/fakultety/yuridicheskij/raspisanie.html' },
-  { id: 'gum', name: 'ФГЗиК', url: 'https://www.vsu.by/universitet/fakultety/fakultet-gumanitarnogo-znaniya-i-kommunikacij/raspisanie.html' },
-  { id: 'spip', name: 'ФСПиП', url: 'https://www.vsu.by/universitet/fakultety/sotsialnoj-pedagogiki-i-psikhologii/raspisanie.html' },
-  { id: 'hbgf', name: 'ХБГФ', url: 'https://www.vsu.by/universitet/fakultety/biologicheskij/raspisanie.html' },
-  { id: 'fkis', name: 'ФКиС', url: 'https://www.vsu.by/universitet/fakultety/fizicheskoj-kultury-i-sporta/raspisanie.html' },
-  { id: 'hgf', name: 'ХГФ', url: 'https://www.vsu.by/universitet/fakultety/khudozhestvenno-graficheskij/raspisanie.html' },
-  { id: 'foig', name: 'ФОИГ', url: 'https://www.vsu.by/universitet/fakultety/obucheniya-inostrannykh-grazhdan/raspisanie.html' }
+  { id: 'fmiit', name: 'ФМиИТ', url: 'https://www.vsu.by/universitet/fakultety/matematiki-i-it/raspisanie.html' }
 ];
+
 
 function normalizeDay(raw: string): string | null {
   const lower = raw.trim().toLowerCase();

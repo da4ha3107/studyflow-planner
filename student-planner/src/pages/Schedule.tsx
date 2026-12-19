@@ -44,16 +44,27 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
   const [selectedWeekKey, setSelectedWeekKey] = useState<string>('');
   const [selectedGroup, setSelectedGroup] = useState<string>(user.group || '');
   const [setupModalOpen, setSetupModalOpen] = useState(false);
-  const [loadingSetup, setLoadingSetup] = useState(false);
 
 
-    useEffect(() => {
-    const faculty = user.faculty || 'fmiit';
-    fetch(`${API_URL}/vsu-groups?faculty=${faculty}`)
-      .then(res => (res.ok ? res.json() : {}))
-      .then((data: Record<string, WeekData>) => {
+      useEffect(() => {
+    const loadSchedule = async () => {
+      try {
+        let data: Record<string, WeekData> = await fetch(`${API_URL}/vsu-groups?faculty=fmiit`).then(r =>
+          r.ok ? r.json() : {}
+        );
+        let keys = Object.keys(data).sort();
+
+        if (keys.length === 0) {
+          await fetch(`${API_URL}/vsu-sync-now`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ faculty: 'fmiit' })
+          });
+          data = await fetch(`${API_URL}/vsu-groups?faculty=fmiit`).then(r => (r.ok ? r.json() : {}));
+          keys = Object.keys(data).sort();
+        }
+
         setWeeksDb(data);
-        const keys = Object.keys(data).sort();
         if (keys.length > 0) {
           const latest = keys[keys.length - 1];
           setSelectedWeekKey(latest);
@@ -61,9 +72,14 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
         } else {
           setSelectedWeekKey('');
         }
-      })
-      .catch(() => console.error('Не удалось загрузить расписание с сервера'));
-  }, [user.faculty]);
+      } catch {
+        console.error('Не удалось загрузить расписание с сервера');
+      }
+    };
+
+    loadSchedule();
+  }, []);
+
 
 
     // Реагируем на смену группы/подгруппы в настройках профиля (Header)
@@ -431,7 +447,7 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
       )}
 
 
-            {!user.group && (
+      {!user.group && (
         <div
           className="panel"
           style={{
@@ -443,7 +459,7 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
           }}
         >
           <p style={{ margin: '0 0 10px', fontSize: '14px', color: 'var(--text)' }}>
-            Чтобы увидеть пары вашей группы,{' '}
+            Перед началом работы{' '}
             <button
               type="button"
               onClick={() => setSetupModalOpen(true)}
@@ -458,15 +474,15 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
                 padding: 0
               }}
             >
-              выберите факультет и группу
+              выберите вашу группу
             </button>
-            .
+            , чтобы загрузить расписание ФМиИТ.
           </p>
 
           {setupModalOpen && (
             <div
               style={{
-                maxWidth: '380px',
+                maxWidth: '360px',
                 margin: '14px auto 0',
                 padding: '16px',
                 borderRadius: '12px',
@@ -475,37 +491,23 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
                 textAlign: 'left',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '12px'
+                gap: '10px'
               }}
             >
-              <strong style={{ fontSize: '14px' }}>Настройка вашего расписания</strong>
+              <strong style={{ fontSize: '14px' }}>Выбор группы (ФМиИТ)</strong>
 
               <div className="input-group">
-                <label>1. Выберите факультет</label>
+                <label>Группа и подгруппа</label>
                 <select
-                  value={user.faculty || 'fmiit'}
-                  onChange={async e => {
-                    const nextFac = e.target.value;
-                    const updated = { ...user, faculty: nextFac, group: '' };
+                  value=""
+                  onChange={e => {
+                    const chosen = e.target.value;
+                    if (!chosen) return;
+                    const updated = { ...user, faculty: 'fmiit', group: chosen };
                     setUser(updated);
                     localStorage.setItem('studyflow_user', JSON.stringify(updated));
-                    setLoadingSetup(true);
-                    try {
-                      let fresh = await fetch(`${API_URL}/vsu-groups?faculty=${nextFac}`).then(r => r.json());
-                      if (Object.keys(fresh).length === 0) {
-                        await fetch(`${API_URL}/vsu-sync-now`, {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ faculty: nextFac })
-                        });
-                        fresh = await fetch(`${API_URL}/vsu-groups?faculty=${nextFac}`).then(r => r.json());
-                      }
-                      setWeeksDb(fresh);
-                      const keys = Object.keys(fresh).sort();
-                      if (keys.length > 0) setSelectedWeekKey(keys[keys.length - 1]);
-                    } finally {
-                      setLoadingSetup(false);
-                    }
+                    applyScheduleFromWeek(chosen, selectedWeekKey, weeksDb);
+                    setSetupModalOpen(false);
                   }}
                   style={{
                     padding: '9px 11px',
@@ -516,56 +518,19 @@ export function Schedule({ subjects, setSubjects, schedule, setSchedule, user, s
                     fontSize: '13px'
                   }}
                 >
-                  <option value="fmiit">ФМиИТ</option>
-                  <option value="ped">ПедФак</option>
-                  <option value="jur">ЮрФак</option>
-                  <option value="gum">ФГЗиК</option>
-                  <option value="spip">ФСПиП</option>
-                  <option value="hbgf">ФХБиГН</option>
-                  <option value="fkis">ФФКиС</option>
-                  <option value="hgf">ХГФ</option>
-                  <option value="foig">ФОИГ</option>
+                  <option value="">— Выберите вашу группу —</option>
+                  {allGroupKeys.sort().map(code => (
+                    <option key={code} value={code}>
+                      Группа {code}
+                    </option>
+                  ))}
                 </select>
               </div>
-
-              {loadingSetup ? (
-                <small style={{ color: 'var(--accent-dark)' }}>Загружаем список групп с сайта ВГУ...</small>
-              ) : (
-                <div className="input-group">
-                  <label>2. Выберите группу и подгруппу</label>
-                  <select
-                    value=""
-                    onChange={e => {
-                      const chosen = e.target.value;
-                      if (!chosen) return;
-                      const updated = { ...user, faculty: user.faculty || 'fmiit', group: chosen };
-                      setUser(updated);
-                      localStorage.setItem('studyflow_user', JSON.stringify(updated));
-                      applyScheduleFromWeek(chosen, selectedWeekKey, weeksDb);
-                      setSetupModalOpen(false);
-                    }}
-                    style={{
-                      padding: '9px 11px',
-                      borderRadius: '8px',
-                      border: '1px solid var(--border)',
-                      background: 'var(--soft-bg)',
-                      color: 'var(--text)',
-                      fontSize: '13px'
-                    }}
-                  >
-                    <option value="">— Выберите вашу группу —</option>
-                    {allGroupKeys.sort().map(code => (
-                      <option key={code} value={code}>
-                        Группа {code}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
             </div>
           )}
         </div>
       )}
+
 
 
       <div style={{ display: 'flex', gap: '6px', marginBottom: '16px', overflowX: 'auto', paddingBottom: '4px' }}>

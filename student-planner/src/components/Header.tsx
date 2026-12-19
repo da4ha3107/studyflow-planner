@@ -22,16 +22,6 @@ const TAB_TITLES: Record<ActiveTab, string> = {
   tasks: 'Мои задачи'
 };
 
-const VSU_FACULTIES_LIST = [
-  { id: 'fmiit', name: 'ФМиИТ' },
-  { id: 'ped', name: 'ПФ' },
-  { id: 'jur', name: 'ЮФ' },
-  { id: 'gum', name: 'ФГЗиК' },
-  { id: 'spip', name: 'ФСПиП' },
-  { id: 'hbgf', name: 'ФХБиГН' },
-  { id: 'fkis', name: 'ФФКиС' },
-  { id: 'hgf', name: 'ХГФ' }
-];
 
 export function Header({
   activeTab,
@@ -45,28 +35,24 @@ export function Header({
 }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [allGroupKeys, setAllGroupKeys] = useState<string[]>([]);
-  const [loadingFaculty, setLoadingFaculty] = useState(false);
   const currentPalette = PALETTES.find(item => item.id === palette) || PALETTES[0];
 
   // Загружаем список доступных групп из последней недели в базе
-    useEffect(() => {
+      useEffect(() => {
     if (!menuOpen) return;
-    const currentFaculty = user.faculty || 'fmiit';
 
-    const loadFacultyGroups = async () => {
-      setLoadingFaculty(true);
+    const loadGroups = async () => {
       try {
-        let weeksData = await fetch(`${API_URL}/vsu-groups?faculty=${currentFaculty}`).then(r => (r.ok ? r.json() : {}));
+        let weeksData = await fetch(`${API_URL}/vsu-groups?faculty=fmiit`).then(r => (r.ok ? r.json() : {}));
         let keys = Object.keys(weeksData).sort();
 
-        // Если для этого факультета ещё нет расписания в базе — просим сервер скачать с vsu.by
         if (keys.length === 0) {
           await fetch(`${API_URL}/vsu-sync-now`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ faculty: currentFaculty })
+            body: JSON.stringify({ faculty: 'fmiit' })
           });
-          weeksData = await fetch(`${API_URL}/vsu-groups?faculty=${currentFaculty}`).then(r => (r.ok ? r.json() : {}));
+          weeksData = await fetch(`${API_URL}/vsu-groups?faculty=fmiit`).then(r => (r.ok ? r.json() : {}));
           keys = Object.keys(weeksData).sort();
         }
 
@@ -78,13 +64,12 @@ export function Header({
         }
       } catch {
         setAllGroupKeys([]);
-      } finally {
-        setLoadingFaculty(false);
       }
     };
 
-    loadFacultyGroups();
-  }, [menuOpen, user.faculty]);
+    loadGroups();
+  }, [menuOpen]);
+
 
 
   const getBaseGroupName = (fullCode: string) => fullCode.replace(/[_-]\d+$/, '').trim();
@@ -142,41 +127,6 @@ export function Header({
             <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: '5px' }}>
               <Settings size={13} /> НАСТРОЙКИ РАСПИСАНИЯ
             </span>
-
-            <div className="input-group">
-              <label style={{ fontSize: '11px' }}>Факультет</label>
-                            <select
-                value={user.faculty || 'fmiit'}
-                onChange={e =>
-                  onUpdateUser({
-                    ...user,
-                    faculty: e.target.value,
-                    group: '',
-                    secondGroup: '',
-                    isMultiSchedule: false
-                  })
-                }
-                style={{
-                  padding: '8px 10px',
-                  borderRadius: '8px',
-                  border: '1px solid var(--border)',
-                  background: 'var(--soft-bg)',
-                  color: 'var(--text)',
-                  fontSize: '12px'
-                }}
-              >
-                {VSU_FACULTIES_LIST.map(f => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-              {loadingFaculty && (
-                <small style={{ color: 'var(--accent-dark)', fontSize: '11px' }}>
-                  Загружаем группы факультета с vsu.by...
-                </small>
-              )}
-            </div>
 
             <div className="input-group">
               <label style={{ fontSize: '11px' }}>Основная группа</label>
